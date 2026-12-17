@@ -43,8 +43,14 @@ export const api = {
       body: JSON.stringify(payload),
     });
   },
-  login(payload: { email: string; password: string; expectedRole?: Role }) {
+  login(payload: { email: string; password: string }) {
     return request<{ user: User; token: string }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  forgotPassword(payload: { email: string; phone: string; new_password: string }) {
+    return request<{ message: string }>('/api/auth/forgot-password', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -90,6 +96,12 @@ export const api = {
   },
   getAdminMembers() {
     return request<{ members: MemberSummary[] }>('/api/admin/members');
+  },
+  updateUserRole(userId: number, role: Role) {
+    return request<{ user: User; message: string }>(`/api/admin/users/${userId}/role`, {
+      method: 'PATCH',
+      body: JSON.stringify({ role }),
+    });
   },
   getAdminBorrowed() {
     return request<{ borrowed: BorrowRecord[] }>('/api/admin/borrowed');

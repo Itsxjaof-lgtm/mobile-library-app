@@ -21,6 +21,7 @@ import type {
 } from './types';
 
 export const App: React.FC = () => {
+  const [authReady, setAuthReady] = React.useState(false);
   const [activeTab, setActiveTab] = React.useState<TabKey>('home');
   const [user, setUser] = React.useState<User | null>(null);
   const [books, setBooks] = React.useState<Book[]>([]);
@@ -97,26 +98,30 @@ export const App: React.FC = () => {
   React.useEffect(() => {
     (async () => {
       try {
-        await loadPublicData();
         const token = getStoredToken();
         if (token) {
           const { user: me } = await api.me();
           setUser(me);
+          await loadPublicData();
           await loadUserData(me);
+          setActiveTab(me.role === 'admin' ? 'profile' : 'home');
         }
       } catch {
         setStoredToken(null);
         setUser(null);
+      } finally {
+        setAuthReady(true);
       }
     })();
   }, [loadPublicData, loadUserData]);
 
-  const handleLogin = async (email: string, password: string, expectedRole: Role) => {
-    const res = await api.login({ email, password, expectedRole });
+  const handleLogin = async (email: string, password: string) => {
+    const res = await api.login({ email, password });
     setStoredToken(res.token);
     setUser(res.user);
     await refreshAll(res.user);
-    showToast('success', `ยินดีต้อนรับ ${res.user.full_name}`);
+    const roleLabel = res.user.role === 'admin' ? 'ผู้ดูแลระบบ' : 'สมาชิก';
+    showToast('success', `ยินดีต้อนรับ ${res.user.full_name} (${roleLabel})`);
     setActiveTab(res.user.role === 'admin' ? 'profile' : 'home');
   };
 
@@ -130,20 +135,31 @@ export const App: React.FC = () => {
     setStoredToken(res.token);
     setUser(res.user);
     await refreshAll(res.user);
-    showToast('success', `สมัครสมาชิกสำเร็จ รหัส ${res.user.member_code}`);
+    showToast('success', `สร้างบัญชีสำเร็จ รหัส ${res.user.member_code}`);
     setActiveTab('home');
+  };
+
+  const handleForgotPassword = async (payload: {
+    email: string;
+    phone: string;
+    new_password: string;
+  }) => {
+    const res = await api.forgotPassword(payload);
+    showToast('success', res.message);
+    return res.message;
   };
 
   const handleLogout = () => {
     setStoredToken(null);
     setUser(null);
+    setSelectedBook(null);
     setMyRecords([]);
     setHistory([]);
     setAdminStats(null);
     setAdminMembers([]);
     setAdminBorrowed([]);
-    showToast('success', 'ออกจากระบบเรียบร้อยแล้ว');
     setActiveTab('home');
+    showToast('success', 'ออกจากระบบเรียบร้อยแล้ว');
   };
 
   const handleBorrow = async (bookId: number, dueDate: string, note: string) => {
@@ -170,6 +186,16 @@ export const App: React.FC = () => {
     const res = await api.addBook(payload);
     await refreshAll();
     showToast('success', res.message || 'เพิ่มรายการหนังสือเรียบร้อยแล้ว');
+  };
+
+  const handleChangeUserRole = async (userId: number, role: Role) => {
+    try {
+      const res = await api.updateUserRole(userId, role);
+      await refreshAll();
+      showToast('success', res.message);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'ไม่สามารถเปลี่ยนสิทธิ์ผู้ใช้ได้');
+    }
   };
 
   const handleGoSearch = (opts?: { q?: string; categoryId?: number }) => {
@@ -199,93 +225,105 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {activeTab === 'home' && (
-          <HomeScreen
-            user={user}
-            books={books}
-            categories={categories}
-            myRecords={myRecords}
-            onSelectBook={handleOpenBook}
-            onGoSearch={handleGoSearch}
-            onGoAuth={() => setActiveTab('profile')}
-            onGoBorrowed={() => setActiveTab('borrowed')}
+        {!authReady ? (
+          <div className="empty-state" style={{ marginTop: 120 }}>
+            กำลังโหลดระบบห้องสมุด...
+          </div>
+        ) : !user ? (
+          <AuthScreen
+            onLogin={handleLogin}
+            onRegister={handleRegister}
+            onForgotPassword={handleForgotPassword}
           />
-        )}
+        ) : (
+          <>
+            {activeTab === 'home' && (
+              <HomeScreen
+                user={user}
+                books={books}
+                categories={categories}
+                myRecords={myRecords}
+                onSelectBook={handleOpenBook}
+                onGoSearch={handleGoSearch}
+                onGoAuth={() => setActiveTab('profile')}
+                onGoBorrowed={() => setActiveTab('borrowed')}
+              />
+            )}
 
-        {activeTab === 'search' && (
-          <CatalogScreen
-            books={books}
-            categories={categories}
-            initialQuery={searchOpts.q}
-            initialCategoryId={searchOpts.categoryId}
-            onSelectBook={handleOpenBook}
-          />
-        )}
+            {activeTab === 'search' && (
+              <CatalogScreen
+                books={books}
+                categories={categories}
+                initialQuery={searchOpts.q}
+                initialCategoryId={searchOpts.categoryId}
+                onSelectBook={handleOpenBook}
+              />
+            )}
 
-        {activeTab === 'borrowed' && (
-          <BorrowedScreen
-            user={user}
-            records={myRecords}
-            books={books}
-            onReturn={handleReturn}
-            onSelectBook={handleOpenBook}
-            onGoAuth={() => setActiveTab('profile')}
-            onGoSearch={() => handleGoSearch()}
-          />
-        )}
+            {activeTab === 'borrowed' && (
+              <BorrowedScreen
+                user={user}
+                records={myRecords}
+                books={books}
+                onReturn={handleReturn}
+                onSelectBook={handleOpenBook}
+                onGoAuth={() => setActiveTab('profile')}
+                onGoSearch={() => handleGoSearch()}
+              />
+            )}
 
-        {activeTab === 'history' && (
-          <HistoryScreen user={user} history={history} onGoAuth={() => setActiveTab('profile')} />
-        )}
+            {activeTab === 'history' && (
+              <HistoryScreen user={user} history={history} onGoAuth={() => setActiveTab('profile')} />
+            )}
 
-        {activeTab === 'profile' &&
-          (!user ? (
-            <AuthScreen onLogin={handleLogin} onRegister={handleRegister} />
-          ) : user.role === 'admin' ? (
-            <AdminScreen
-              user={user}
-              stats={adminStats}
-              members={adminMembers}
-              borrowedList={adminBorrowed}
-              categories={categories}
-              onAddBook={handleAddBook}
-              onReturnBook={handleReturn}
-              onLogout={handleLogout}
+            {activeTab === 'profile' &&
+              (user.role === 'admin' ? (
+                <AdminScreen
+                  user={user}
+                  stats={adminStats}
+                  members={adminMembers}
+                  borrowedList={adminBorrowed}
+                  categories={categories}
+                  onAddBook={handleAddBook}
+                  onReturnBook={handleReturn}
+                  onChangeUserRole={handleChangeUserRole}
+                  onLogout={handleLogout}
+                />
+              ) : (
+                <MemberProfileScreen
+                  user={user}
+                  records={myRecords}
+                  onNavigate={setActiveTab}
+                  onLogout={handleLogout}
+                />
+              ))}
+
+            {selectedBook && (
+              <BookDetailModal
+                book={selectedBook}
+                allBooks={books}
+                user={user}
+                onClose={() => setSelectedBook(null)}
+                onSelectBook={handleOpenBook}
+                onBorrow={handleBorrow}
+                onReturn={handleReturn}
+                onRequireAuth={() => {
+                  setSelectedBook(null);
+                  setActiveTab('profile');
+                }}
+              />
+            )}
+
+            <BottomNav
+              activeTab={activeTab}
+              onSelect={(tab) => {
+                setSelectedBook(null);
+                setActiveTab(tab);
+              }}
+              role={user.role}
             />
-          ) : (
-            <MemberProfileScreen
-              user={user}
-              records={myRecords}
-              onNavigate={setActiveTab}
-              onLogout={handleLogout}
-            />
-          ))}
-
-        {selectedBook && (
-          <BookDetailModal
-            book={selectedBook}
-            allBooks={books}
-            user={user}
-            onClose={() => setSelectedBook(null)}
-            onSelectBook={handleOpenBook}
-            onBorrow={handleBorrow}
-            onReturn={handleReturn}
-            onRequireAuth={() => {
-              setSelectedBook(null);
-              setActiveTab('profile');
-              showToast('error', 'กรุณาเข้าสู่ระบบสมาชิกก่อนทำการยืมหนังสือ');
-            }}
-          />
+          </>
         )}
-
-        <BottomNav
-          activeTab={activeTab}
-          onSelect={(tab) => {
-            setSelectedBook(null);
-            setActiveTab(tab);
-          }}
-          role={user?.role}
-        />
       </main>
     </div>
   );

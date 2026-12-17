@@ -113,7 +113,7 @@ app.post('/api/auth/register', (req, res) => {
   res.status(201).json({ user, token });
 });
 
-// 2.2.5 Member Login & 2.2.11 Admin Login
+// Unified Login (detects role automatically by email)
 app.post('/api/auth/login', (req, res) => {
   const { email, password, expectedRole } = req.body || {};
 
@@ -132,7 +132,7 @@ app.post('/api/auth/login', (req, res) => {
   if (expectedRole && userRow.role !== expectedRole) {
     const label = expectedRole === 'admin' ? 'ผู้ดูแลระบบ' : 'สมาชิก';
     return res.status(403).json({
-      error: `บัญชีนี้ไม่ใช่บัญชี${label} กรุณาเข้าสู่ระบบในหน้า${userRow.role === 'admin' ? 'ผู้ดูแลระบบ' : 'สมาชิก'}`,
+      error: `บัญชีนี้ไม่ใช่บัญชี${label}`,
     });
   }
 
@@ -149,6 +149,32 @@ app.post('/api/auth/login', (req, res) => {
 
   const token = signToken({ user_id: user.user_id, role: user.role });
   res.json({ user, token });
+});
+
+// Forgot Password / Reset Password (verifies email + phone)
+app.post('/api/auth/forgot-password', (req, res) => {
+  const { email, phone, new_password } = req.body || {};
+
+  if (!email?.trim() || !phone?.trim() || !new_password?.trim()) {
+    return res.status(400).json({ error: 'กรุณากรอกอีเมล เบอร์โทรศัพท์ และรหัสผ่านใหม่ให้ครบถ้วน' });
+  }
+  if (new_password.trim().length < 6) {
+    return res.status(400).json({ error: 'รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษร' });
+  }
+
+  const userRow = db
+    .prepare('SELECT user_id, phone FROM users WHERE LOWER(email) = ?')
+    .get(email.trim().toLowerCase());
+
+  const norm = (v) => String(v || '').replace(/[\s-]/g, '');
+  if (!userRow || norm(userRow.phone) !== norm(phone)) {
+    return res.status(404).json({ error: 'อีเมลหรือเบอร์โทรศัพท์ไม่ตรงกับข้อมูลในระบบ' });
+  }
+
+  const passwordHash = hashPassword(new_password.trim());
+  db.prepare('UPDATE users SET password_hash = ? WHERE user_id = ?').run(passwordHash, userRow.user_id);
+
+  res.json({ message: 'ตั้งรหัสผ่านใหม่เรียบร้อยแล้ว สามารถเข้าสู่ระบบได้ทันที' });
 });
 
 app.get('/api/auth/me', requireAuth, (req, res) => {
@@ -406,7 +432,7 @@ app.get('/api/borrow/history', requireAuth, (req, res) => {
   res.json({ history });
 });
 
-// 2.2.12 Admin: Members List
+// 2.2.12 Admin: Members & Accounts List
 app.get('/api/admin/members', requireAuth, requireAdmin, (_req, res) => {
   const members = db
     .prepare(
@@ -423,13 +449,45 @@ app.get('/api/admin/members', requireAuth, requireAdmin, (_req, res) => {
          COUNT(br.record_id) AS total_borrows
        FROM users u
        LEFT JOIN borrow_records br ON br.user_id = u.user_id
-       WHERE u.role = 'member'
        GROUP BY u.user_id
-       ORDER BY u.user_id ASC`
+       ORDER BY CASE WHEN u.role = 'admin' THEN 0 ELSE 1 END, u.user_id ASC`
     )
     .all();
 
   res.json({ members });
+});
+
+// Admin: Upgrade member to admin (or change role)
+app.patch('/api/admin/users/:id/role', requireAuth, requireAdmin, (req, res) => {
+  const targetId = Number(req.params.id);
+  const { role } = req.body || {};
+
+  if (role !== 'admin' && role !== 'member') {
+    return res.status(400).json({ error: 'ประเภทสิทธิ์ไม่ถูกต้อง' });
+  }
+  if (targetId === req.user.user_id) {
+    return res.status(400).json({ error: 'ไม่สามารถเปลี่ยนสิทธิ์ของบัญชีที่กำลังใช้งานอยู่ได้' });
+  }
+
+  const target = db.prepare('SELECT user_id, full_name FROM users WHERE user_id = ?').get(targetId);
+  if (!target) {
+    return res.status(404).json({ error: 'ไม่พบบัญชีผู้ใช้งานนี้ในระบบ' });
+  }
+
+  db.prepare('UPDATE users SET role = ? WHERE user_id = ?').run(role, targetId);
+  const updated = db
+    .prepare(
+      'SELECT user_id, member_code, full_name, email, phone, role, avatar_color, created_at FROM users WHERE user_id = ?'
+    )
+    .get(targetId);
+
+  res.json({
+    user: updated,
+    message:
+      role === 'admin'
+        ? `อัพเกรด ${target.full_name} เป็นผู้ดูแลระบบเรียบร้อยแล้ว`
+        : `ปรับสิทธิ์ ${target.full_name} เป็นสมาชิกเรียบร้อยแล้ว`,
+  });
 });
 
 // 2.2.13 Admin: Add New Book

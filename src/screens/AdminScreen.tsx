@@ -1,8 +1,8 @@
 import React from 'react';
-import { BookPlus, BookUp2, LogOut, ShieldCheck, Users } from 'lucide-react';
+import { ArrowUpCircle, BookPlus, BookUp2, LogOut, ShieldCheck, UserCheck, Users } from 'lucide-react';
 import { BookCover } from '../components/BookCover';
 import { getDaysRemainingText } from './HomeScreen';
-import type { AdminStats, BorrowRecord, Category, MemberSummary, User } from '../types';
+import type { AdminStats, BorrowRecord, Category, MemberSummary, Role, User } from '../types';
 
 interface AdminScreenProps {
   user: User;
@@ -20,6 +20,7 @@ interface AdminScreenProps {
     rating: number;
   }) => Promise<void>;
   onReturnBook: (recordId: number) => Promise<void>;
+  onChangeUserRole: (userId: number, role: Role) => Promise<void>;
   onLogout: () => void;
 }
 
@@ -39,9 +40,11 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({
   categories,
   onAddBook,
   onReturnBook,
+  onChangeUserRole,
   onLogout,
 }) => {
   const [tab, setTab] = React.useState<'borrowed' | 'add' | 'members'>('borrowed');
+  const [updatingRoleId, setUpdatingRoleId] = React.useState<number | null>(null);
   const [isbn, setIsbn] = React.useState('');
   const [title, setTitle] = React.useState('');
   const [author, setAuthor] = React.useState('');
@@ -302,33 +305,91 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({
           </form>
         )}
 
-        {/* 2.2.12 Members List */}
+        {/* 2.2.12 Members & Role Upgrade */}
         {tab === 'members' && (
           <div>
             {members.length === 0 ? (
               <div className="empty-state">ยังไม่มีข้อมูลสมาชิกในระบบ</div>
             ) : (
               members.map((m) => (
-                <div key={m.user_id} className="dark-card">
-                  <div
-                    className="avatar-circle"
-                    style={{ width: 42, height: 42, background: m.avatar_color }}
-                  >
-                    {m.full_name.slice(0, 2).toUpperCase()}
-                  </div>
-                  <div className="card-main">
-                    <h3 className="card-title">{m.full_name}</h3>
-                    <p className="card-author">
-                      {m.member_code} • {m.email}
-                    </p>
-                    <div className="card-meta">โทร: {m.phone}</div>
-                  </div>
-                  <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: 12, fontWeight: 700, color: '#f06464' }}>
-                      ยืมอยู่ {m.active_borrows}
+                <div key={m.user_id} className="dark-card-col">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <div
+                      className="avatar-circle"
+                      style={{ width: 42, height: 42, background: m.avatar_color }}
+                    >
+                      {m.full_name.slice(0, 2).toUpperCase()}
                     </div>
-                    <div className="card-meta">รวม {m.total_borrows} ครั้ง</div>
+                    <div className="card-main">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <h3 className="card-title" style={{ margin: 0 }}>
+                          {m.full_name}
+                        </h3>
+                        <span
+                          className={`status-badge ${
+                            m.role === 'admin' ? 'status-returned' : 'status-available'
+                          }`}
+                        >
+                          {m.role === 'admin' ? (
+                            <>
+                              <ShieldCheck size={11} /> ผู้ดูแลระบบ
+                            </>
+                          ) : (
+                            <>
+                              <UserCheck size={11} /> สมาชิก
+                            </>
+                          )}
+                        </span>
+                      </div>
+                      <p className="card-author" style={{ marginTop: 3 }}>
+                        {m.member_code} • {m.email}
+                      </p>
+                      <div className="card-meta">
+                        โทร: {m.phone} • ยืมอยู่ {m.active_borrows} / รวม {m.total_borrows} ครั้ง
+                      </div>
+                    </div>
                   </div>
+
+                  {m.user_id !== user.user_id && (
+                    <div style={{ marginTop: 10, display: 'flex', justifyContent: 'flex-end' }}>
+                      {m.role === 'member' ? (
+                        <button
+                          type="button"
+                          className="btn-indigo"
+                          style={{ padding: '7px 14px', fontSize: 12 }}
+                          disabled={updatingRoleId === m.user_id}
+                          onClick={async () => {
+                            setUpdatingRoleId(m.user_id);
+                            try {
+                              await onChangeUserRole(m.user_id, 'admin');
+                            } finally {
+                              setUpdatingRoleId(null);
+                            }
+                          }}
+                        >
+                          <ArrowUpCircle size={14} />
+                          {updatingRoleId === m.user_id ? 'กำลังอัพเกรด...' : 'อัพเกรดเป็นผู้ดูแล'}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn-outline-light"
+                          style={{ padding: '6px 12px', fontSize: 11.5 }}
+                          disabled={updatingRoleId === m.user_id}
+                          onClick={async () => {
+                            setUpdatingRoleId(m.user_id);
+                            try {
+                              await onChangeUserRole(m.user_id, 'member');
+                            } finally {
+                              setUpdatingRoleId(null);
+                            }
+                          }}
+                        >
+                          {updatingRoleId === m.user_id ? 'กำลังปรับสิทธิ์...' : 'ลดสิทธิ์เป็นสมาชิก'}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               ))
             )}
