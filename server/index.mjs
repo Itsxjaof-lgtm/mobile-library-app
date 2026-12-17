@@ -177,8 +177,52 @@ app.post('/api/auth/forgot-password', (req, res) => {
   res.json({ message: 'ตั้งรหัสผ่านใหม่เรียบร้อยแล้ว สามารถเข้าสู่ระบบได้ทันที' });
 });
 
+function updateUserProfile(targetId, body) {
+  const { full_name, email, phone } = body || {};
+  if (!full_name?.trim() || !email?.trim() || !phone?.trim()) {
+    return { status: 400, error: 'กรุณากรอกชื่อ-นามสกุล อีเมล และเบอร์โทรศัพท์ให้ครบถ้วน' };
+  }
+
+  const emailNorm = email.trim().toLowerCase();
+  const conflict = db
+    .prepare('SELECT user_id FROM users WHERE LOWER(email) = ? AND user_id != ?')
+    .get(emailNorm, targetId);
+  if (conflict) {
+    return { status: 409, error: 'อีเมลนี้ถูกใช้งานโดยบัญชีอื่นแล้ว' };
+  }
+
+  const existing = db.prepare('SELECT user_id FROM users WHERE user_id = ?').get(targetId);
+  if (!existing) {
+    return { status: 404, error: 'ไม่พบบัญชีผู้ใช้งานนี้ในระบบ' };
+  }
+
+  db.prepare('UPDATE users SET full_name = ?, email = ?, phone = ? WHERE user_id = ?').run(
+    full_name.trim(),
+    emailNorm,
+    phone.trim(),
+    targetId
+  );
+
+  const user = db
+    .prepare(
+      'SELECT user_id, member_code, full_name, email, phone, role, avatar_color, created_at FROM users WHERE user_id = ?'
+    )
+    .get(targetId);
+
+  return { status: 200, user };
+}
+
 app.get('/api/auth/me', requireAuth, (req, res) => {
   res.json({ user: req.user });
+});
+
+// Edit current user's personal profile
+app.patch('/api/auth/me', requireAuth, (req, res) => {
+  const result = updateUserProfile(req.user.user_id, req.body);
+  if (result.error) {
+    return res.status(result.status).json({ error: result.error });
+  }
+  res.json({ user: result.user, message: 'บันทึกข้อมูลส่วนตัวเรียบร้อยแล้ว' });
 });
 
 // Categories
@@ -490,6 +534,15 @@ app.patch('/api/admin/users/:id/role', requireAuth, requireAdmin, (req, res) => 
   });
 });
 
+// Admin: Edit a user's personal info
+app.patch('/api/admin/users/:id', requireAuth, requireAdmin, (req, res) => {
+  const result = updateUserProfile(Number(req.params.id), req.body);
+  if (result.error) {
+    return res.status(result.status).json({ error: result.error });
+  }
+  res.json({ user: result.user, message: 'แก้ไขข้อมูลสมาชิกเรียบร้อยแล้ว' });
+});
+
 // 2.2.13 Admin: Add New Book
 app.post('/api/books', requireAuth, requireAdmin, (req, res) => {
   const { isbn, title, author, category_id, synopsis, cover_gradient, rating } = req.body || {};
@@ -539,6 +592,23 @@ app.post('/api/books', requireAuth, requireAdmin, (req, res) => {
     .get(info.lastInsertRowid);
 
   res.status(201).json({ book, message: 'เพิ่มรายการหนังสือเรียบร้อยแล้ว' });
+});
+
+// Admin: Delete Book
+app.delete('/api/books/:id', requireAuth, requireAdmin, (req, res) => {
+  const bookId = Number(req.params.id);
+  const book = db.prepare('SELECT book_id, title, status FROM books WHERE book_id = ?').get(bookId);
+  if (!book) {
+    return res.status(404).json({ error: 'ไม่พบหนังสือที่ต้องการลบ' });
+  }
+  if (book.status === 'borrowed') {
+    return res.status(409).json({
+      error: 'ไม่สามารถลบหนังสือที่กำลังถูกยืมอยู่ได้ กรุณารับคืนหนังสือก่อนลบ',
+    });
+  }
+
+  db.prepare('DELETE FROM books WHERE book_id = ?').run(bookId);
+  res.json({ message: `ลบหนังสือ "${book.title}" เรียบร้อยแล้ว` });
 });
 
 // 2.2.14 Admin: Currently Borrowed Books

@@ -58,6 +58,12 @@ export const api = {
   me() {
     return request<{ user: User }>('/api/auth/me');
   },
+  updateMyProfile(payload: { full_name: string; email: string; phone: string }) {
+    return request<{ user: User; message: string }>('/api/auth/me', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
   getCategories() {
     return request<{ categories: Category[] }>('/api/categories');
   },
@@ -101,6 +107,17 @@ export const api = {
     return request<{ user: User; message: string }>(`/api/admin/users/${userId}/role`, {
       method: 'PATCH',
       body: JSON.stringify({ role }),
+    });
+  },
+  updateUserProfile(userId: number, payload: { full_name: string; email: string; phone: string }) {
+    return request<{ user: User; message: string }>(`/api/admin/users/${userId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+  deleteBook(bookId: number) {
+    return request<{ message: string }>(`/api/books/${bookId}`, {
+      method: 'DELETE',
     });
   },
   getAdminBorrowed() {
