@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { db, initDatabase, hashPassword, verifyPassword } from './db.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PORT = Number(process.env.PORT || 3001);
+const PORT = Number(process.env.PORT || 3000);
 const TOKEN_SECRET = process.env.TOKEN_SECRET || 'mobile-library-app-secret-2026';
 
 initDatabase();
